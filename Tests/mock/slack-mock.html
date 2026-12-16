@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Slack client mock (for testing companion.js)</title>
+<!--
+  A rough stand-in for Slack's client layout, used to exercise companion.js in a browser:
+  top nav, a left tab rail with a To-dos button, a workspace "card" with a sidebar column and a
+  primary pane, and body-level portals for menus. ?layout=full makes To-dos a full-width page.
+  Like Slack's 2026 client, each to-do row carries its data on a (fake) React fiber, and clicking a
+  row opens the item inside the To-dos view without changing the URL.
+-->
+<link rel="stylesheet" href="../../Sources/SlackTodos/Resources/companion.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 15px/1.4 -apple-system, sans-serif; }
+  body { background: #3f0e40; color: #1d1c1d; }
+  #app { height: 100%; display: flex; flex-direction: column; }
+  .top-nav { height: 40px; flex: none; color: #fff; display: flex; align-items: center; justify-content: center; }
+  .top-nav input { width: 60%; border-radius: 6px; border: 0; padding: 4px 8px; }
+  .wrapper { flex: 1; display: flex; min-height: 0; }
+  .rail { width: 70px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 8px; }
+  .rail button { width: 52px; height: 52px; border-radius: 10px; border: 0; background: rgba(255,255,255,.12); color: #fff; font-size: 10px; }
+  .rail button[aria-selected="true"] { background: rgba(255,255,255,.35); }
+  .workspace { flex: 1; display: flex; background: #fff; border-radius: 8px 0 0 0; margin: 0 4px 4px 0; contain: strict; overflow: hidden; }
+  .sidebar { width: 260px; flex: none; background: #f8f8f8; border-right: 1px solid #ddd; display: flex; flex-direction: column; }
+  .resizer { width: 4px; flex: none; background: transparent; }
+  .primary { flex: 1; min-width: 0; padding: 16px; }
+  .header { height: 49px; display: flex; align-items: center; padding: 0 16px; border-bottom: 1px solid #ddd; gap: 8px; }
+  .header h2 { font-size: 18px; margin: 0; flex: 1; }
+  .header button { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 2px 8px; }
+  .list { flex: 1; overflow: auto; }
+  .item { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid #eee; cursor: pointer; }
+  .item:hover { background: #eef; }
+  .channel-row { padding: 4px 16px; font-size: 15px; }
+  .menu { position: fixed; background: #fff; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.2); padding: 8px; z-index: 1000; }
+</style>
+<script>
+  window.__posted = [];
+  window.__slackOpened = [];   // rows Slack itself opened in-view (the companion should prevent this for messages)
+  window.webkit = { messageHandlers: { companion: { postMessage(m) { window.__posted.push(m); } } } };
+  window.__companionConfig = { trim: true, dev: true, test: true, css: '' };
+</script>
+</head>
+<body>
+<div class="p-theme_background" style="position:fixed;inset:0;z-index:-1;background:rgb(63, 14, 64)"></div>
+<div id="app">
+  <div class="top-nav" data-qa="top_nav"><input placeholder="Search Acme"></div>
+  <div class="wrapper">
+    <nav class="rail" role="tablist" data-qa="tab_rail">
+      <button role="tab" aria-label="Home" aria-selected="true" data-tab="home">Home</button>
+      <button role="tab" aria-label="DMs" data-tab="dms">DMs</button>
+      <button role="tab" aria-label="Activity" data-tab="activity">Activity</button>
+      <button role="tab" aria-label="To-dos" data-tab="todos">To-dos</button>
+    </nav>
+    <div class="workspace" id="workspace"></div>
+  </div>
+</div>
+<script>
+  const full = new URLSearchParams(location.search).get('layout') === 'full';
+  const ws = document.getElementById('workspace');
+  let tab = 'home';
+
+  function homeView() {
+    return `<div class="sidebar"><div class="header"><h2>Acme</h2></div>
+      <div class="list">${['general', 'design', 'eng'].map((c) => `<div class="channel-row" role="treeitem"># ${c}</div>`).join('')}</div></div>
+      <div class="resizer"></div>
+      <div class="primary" data-qa="message_pane">Messages in #general…</div>`;
+  }
+
+  const ITEMS = [
+    { label: 'Review PR for checkout', item: { itemType: 'message', itemId: 'C0456789', ts: '1712345678.123456', state: 'in_progress' } },
+    { label: 'Reply to Dana re: launch', item: { itemType: 'message', itemId: 'D0999999', ts: '1712345699.000001', threadTs: '1712345600.000002', state: 'in_progress' } },
+    { label: 'Book design crit room', item: { itemType: 'reminder', itemId: 'Rm0123456789', state: 'in_progress' } },
+  ];
+
+  function todosList() {
+    return `<div class="header"><h2>To-dos</h2>
+        <button aria-label="Filter" id="filter-btn">Filter</button>
+        <button aria-label="Sort">Sort</button>
+        <button aria-label="Add To-do">Add To-do</button></div>
+      <div class="list" role="list">${ITEMS.map((x, i) =>
+        `<div class="item" role="listitem" tabindex="-1" data-index="${i}"><div class="row-body">☐ <span>${x.label}</span> <a class="mention">@dana</a></div>` +
+        `<button class="complete" aria-label="Mark complete">✓</button></div>`).join('')}</div>`;
+  }
+
+  // Stand-in for React's per-element fiber: the row's component props hold the to-do.
+  function attachFibers() {
+    ws.querySelectorAll('[role="listitem"]').forEach((el) => {
+      const x = ITEMS[+el.dataset.index];
+      el['__reactFiber$mock'] = { memoizedProps: { className: 'item' }, return: { memoizedProps: { id: 'row', item: x.item }, return: null } };
+    });
+  }
+
+  function todosView() {
+    if (full) return `<div class="primary todos-page" style="padding:0;display:flex;flex-direction:column">${todosList()}</div>`;
+    return `<div class="sidebar">${todosList()}</div><div class="resizer"></div>
+      <div class="primary" data-qa="message_pane">Select a to-do to see the message.</div>`;
+  }
+
+  function render() {
+    ws.innerHTML = tab === 'todos' ? todosView() : homeView();
+    attachFibers();
+    document.querySelectorAll('.rail button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  }
+
+  document.querySelector('.rail').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    tab = b.dataset.tab;
+    history.pushState(null, '', tab === 'todos' ? '/client/T0123ABCD/todos' : '/client/T0123ABCD/C0111111');
+    render();
+  });
+
+  ws.addEventListener('click', (e) => {
+    if (e.target.closest('.complete')) {
+      e.target.closest('.complete').textContent = '☑';
+      window.__completed = (window.__completed || 0) + 1;
+      return;
+    }
+    if (e.target.closest('.mention')) { window.__mentionClicks = (window.__mentionClicks || 0) + 1; return; }
+    const item = e.target.closest('.item');
+    if (item) {
+      // Like Slack: the item opens inside the To-dos view; the URL doesn't change.
+      const x = ITEMS[+item.dataset.index];
+      window.__slackOpened.push(x.label);
+      const primary = ws.querySelector('.primary[data-qa="message_pane"]');
+      if (primary) primary.textContent = `Opened: ${x.label}`;
+    }
+    if (e.target.id === 'filter-btn') {
+      // Slack renders popovers in a body-level portal.
+      const r = e.target.getBoundingClientRect();
+      const menu = document.createElement('div');
+      menu.className = 'menu';
+      menu.id = 'filter-menu';
+      menu.setAttribute('role', 'menu');
+      menu.style.left = r.left + 'px';
+      menu.style.top = r.bottom + 4 + 'px';
+      menu.innerHTML = '<label><input type="checkbox" checked> In progress</label><br><label><input type="checkbox"> Completed</label>';
+      document.body.appendChild(menu);
+    }
+  });
+
+  render();
+
+  // Clean up menu + submenu, laid out like Slack does in a 415pt-wide window: the menu is fixed at
+  // 256px, right-aligned to the button; the 200px submenu doesn't fit on either side, so Slack
+  // slides it back over the menu (left = viewport - 210).
+  // menuWidth lets a wide browser reproduce the squeeze: neither side of the menu has room.
+  window.__mockOpenCleanUp = function (menuWidth) {
+    const vw = document.documentElement.clientWidth;
+    const mw = menuWidth || 256;
+    const overlay = document.createElement('div');
+    overlay.className = 'c-popover';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:50';
+    const left = vw - 12 - mw;
+    overlay.innerHTML =
+      '<div class="c-popover__content" style="position:absolute;left:' + left + 'px;top:40px;background:#fff;border:1px solid #ccc">' +
+      '<div class="c-menu" data-qa="menu" style="width:' + mw + 'px;min-width:200px"><div role="menu" class="c-menu__items">' +
+      '<div class="c-submenu" style="position:relative"><button role="menuitem" aria-haspopup="true" style="display:block;width:100%;height:28px;text-align:left;white-space:nowrap;overflow:hidden">Move to-dos to Saved</button>' +
+      '<div class="c-submenu__container" style="position:fixed;left:' + (vw - 210) + 'px;top:64px;background:#eef;border:1px solid #99c">' +
+      '<div class="c-menu" style="width:200px;min-width:200px"><div role="menu">' +
+      ['Last 3 days', 'Last 7 days', 'Last 15 days', 'All'].map((t) => '<button role="menuitem" style="display:block;width:100%;height:28px;padding:0 24px;text-align:left;white-space:nowrap;overflow:hidden;font-size:15px">' + t + '</button>').join('') +
+      '</div></div></div></div>' +
+      '<button role="menuitem" style="display:block;width:100%;height:28px">Complete to-dos</button>' +
+      '</div></div></div>';
+    document.body.appendChild(overlay);
+    return overlay;
+  };
+</script>
+<script src="../../Sources/SlackTodos/Resources/companion.js"></script>
+</body>
+</html>

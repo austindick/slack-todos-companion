@@ -1,0 +1,102 @@
+/* Slack To-dos companion: isolation styles. Applied only while html.stc-trim is set. */
+
+html.stc-trim [data-stc="hidden"] {
+  display: none !important;
+}
+
+/* Ancestors of the To-dos view must not become containing blocks for the fixed view. */
+html.stc-trim [data-stc="path"] {
+  transform: none !important;
+  contain: none !important;
+  filter: none !important;
+  perspective: none !important;
+  will-change: auto !important;
+}
+
+/* The To-dos view fills the whole window. */
+html.stc-trim [data-stc="target"] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  z-index: 1 !important;
+}
+
+/*
+ * Cosmetic adjustments for Slack's 2026 client, found with the debug snapshot. If Slack renames a
+ * class, that bit of styling just stops applying and nothing breaks.
+ */
+
+/*
+ * Slack's workspace "card": keep Slack's own rounded, bordered frame and put a 4px gutter in the
+ * theme color around it, like Slack desktop. The top edge meets the window's dark toolbar.
+ * --stc-chrome is set by companion.js from Slack's theme background. Only when the isolated element
+ * is that card: if it's ever the To-dos view itself, a gutter color would paint over the list.
+ */
+html.stc-trim .p-client_workspace[data-stc="target"] {
+  padding: 0 4px 4px !important;
+  background: var(--stc-chrome, transparent) !important;
+}
+
+/*
+ * Slack draws the card's rounded corners with an overlay sized by --workspace-corner-radius. The
+ * web client uses 6px; Slack desktop on macOS 26+ uses 12px. --stc-corner-radius comes from the app.
+ */
+html.stc-trim .p-client_workspace[data-stc="target"] [class*="p-client_workspace__corners"] {
+  --workspace-corner-radius: var(--stc-corner-radius, 6px) !important;
+}
+
+/* Narrow windows: Slack moves its control strip (Create, Pause notifications, your avatar) into the view. */
+html.stc-trim [data-stc="target"] [class*="p-control_strip"] {
+  display: none !important;
+}
+
+/* The view's height is "window minus top bar"; the top bar is hidden, so fill the window above the gutter. */
+html.stc-trim [data-stc="target"] .p-view_contents {
+  max-height: none !important;
+  height: calc(100vh - 4px) !important;
+}
+
+/* Shown only when the To-dos view can't be found. */
+#stc-banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(29, 28, 29, 0.94);
+  color: #fff;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+#stc-banner span {
+  flex: 1;
+}
+
+#stc-banner button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+#stc-banner button:hover {
+  opacity: 1;
+}

@@ -1,0 +1,56 @@
+// Builds the app icon .iconset from assets/AppIcon-source.png: the artwork on a white macOS
+// rounded-square tile (Apple's icon grid: 824/1024 tile, ~22% corner radius, transparent margin).
+import AppKit
+
+let out = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let sourcePath = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "assets/AppIcon-source.png"
+guard let source = NSImage(contentsOfFile: sourcePath) else {
+    FileHandle.standardError.write("make-icon: can't read \(sourcePath)\n".data(using: .utf8)!)
+    exit(1)
+}
+try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+func render(_ px: Int) -> Data {
+    let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current?.imageInterpolation = .high
+    defer { NSGraphicsContext.restoreGraphicsState() }
+
+    let s = CGFloat(px)
+    let inset = s * 100 / 1024
+    let tile = NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
+    let tilePath = NSBezierPath(roundedRect: tile, xRadius: tile.width * 0.2237, yRadius: tile.width * 0.2237)
+
+    // Soft shadow under the tile, like system icons (skipped at tiny sizes where it just blurs).
+    if px >= 64 {
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
+        shadow.shadowOffset = NSSize(width: 0, height: -s * 0.01)
+        shadow.shadowBlurRadius = s * 0.02
+        shadow.set()
+        NSColor.white.setFill()
+        tilePath.fill()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+    NSColor.white.setFill()
+    tilePath.fill()
+
+    NSGraphicsContext.saveGraphicsState()
+    tilePath.addClip()
+    source.draw(in: tile, from: .zero, operation: .sourceOver, fraction: 1)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:])!
+}
+
+let sizes: [(String, Int)] = [
+    ("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64),
+    ("icon_128x128", 128), ("icon_128x128@2x", 256), ("icon_256x256", 256), ("icon_256x256@2x", 512),
+    ("icon_512x512", 512), ("icon_512x512@2x", 1024),
+]
+for (name, px) in sizes {
+    try render(px).write(to: out.appendingPathComponent("\(name).png"))
+}
