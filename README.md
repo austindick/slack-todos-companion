@@ -27,8 +27,14 @@ downloaded in a browser.
 
 ## Updating
 
-Run the install command again. It quits the app, replaces it with the latest release and reopens it; you stay signed
-in.
+Slack To-dos checks GitHub for a new release once a day. When there is one, an **Update to …** button appears at the
+right of its top bar (and *Slack To-dos → Update to …* in the menu); click it and the app downloads the update,
+replaces itself and reopens, still signed in. It never installs without your click. *Slack To-dos → Check for
+Updates…* checks right away.
+
+It only installs this repository's own release zip, holding this app at the version offered, with an intact
+signature. It can update itself in `/Applications` or `~/Applications`; anywhere else, or on versions before 1.1.0,
+run the install command again instead.
 
 ## Uninstall
 
@@ -47,6 +53,7 @@ This removes the app, its Slack sign-in, settings and logs.
 | View → Reload | ⌘R | Reload Slack (on any other page, go back to To-dos) |
 | View → Zoom In / Out / Actual Size | ⌘= / ⌘- / ⌘0 | Text size |
 | Window → Open Slack | ⌘O | Bring the Slack desktop app forward |
+| Slack To-dos → Check for Updates… | | Look for a newer release now (becomes *Update to …* once one is found) |
 | Debug → Capture Snapshot | ⌥⌘D | Write debug files (below) |
 
 - **Clicking a to-do** that came from a message (or pressing Return on it) opens that message in the Slack desktop app, and the companion stays on To-dos. Custom to-dos you added yourself have no message, so they open in the companion as they do in Slack. The row's own buttons (Mark complete, reminder, Clear, More actions), its links and @mentions work as they do in Slack. On Enterprise Grid, the app reads which workspace belongs to the org from Slack's own config in the page, so deep links target the right workspace.
@@ -95,7 +102,7 @@ Slack opens a clicked message inside the To-dos view without changing the URL, s
 You need Xcode (or the Swift 5.9+ toolchain).
 
 ```bash
-swift test                     # routing and deep-link logic (XCTest)
+swift test                     # routing, deep links, release checks and update steps (XCTest)
 bash scripts/test-install.sh   # install.sh, in a temp folder
 scripts/build-app.sh           # build build/Slack To-dos.app (universal, ad-hoc signed)
 scripts/release.sh --dry-run   # test, build and zip build/Slack-To-dos.zip without publishing
@@ -113,8 +120,9 @@ bash install.sh build/Slack-To-dos.zip   # install that zip, as the curl command
 ### Layout
 
 ```
-Sources/SlackTodosCore/      Pure logic (URL routing, slack:// deep links, CSS colors) — unit tested
-Sources/SlackTodos/          AppKit app: window, WKWebView, menus, debug snapshot
+Sources/SlackTodosCore/      Pure logic (URL routing, slack:// deep links, CSS colors, release checks and update
+                             install steps) — unit tested
+Sources/SlackTodos/          AppKit app: window, WKWebView, menus, updater, debug snapshot
 Sources/SlackTodos/Resources companion.js (trimming) and companion.css
 Tests/SlackTodosTests/       XCTest suite for SlackTodosCore
 Tests/mock/slack-mock.html   A Slack-like page for exercising companion.js in a browser

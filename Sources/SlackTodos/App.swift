@@ -22,6 +22,7 @@ enum Settings {
         static let todosPath = "todosPath"
         static let workspaceForOrg = "workspaceForOrg"
         static let teamForHost = "teamForHost"
+        static let lastUpdateCheck = "lastUpdateCheck"
     }
 
     static var keepOnTop: Bool {
@@ -53,6 +54,12 @@ enum Settings {
         set { defaults.set(newValue, forKey: Key.teamForHost) }
     }
 
+    /// When the app last asked GitHub for a newer release.
+    static var lastUpdateCheck: Date? {
+        get { defaults.object(forKey: Key.lastUpdateCheck) as? Date }
+        set { defaults.set(newValue, forKey: Key.lastUpdateCheck) }
+    }
+
     /// `--dev` enables file-triggered snapshots and script eval for tuning (see README).
     static let devMode = CommandLine.arguments.contains("--dev")
 }
@@ -60,6 +67,7 @@ enum Settings {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var windowController: CompanionWindowController!
+    private let updater = Updater()
     private var keyMonitor: Any?
     /// View, Window and Debug: the companion's own commands, whose shortcuts must beat Slack's.
     private var appCommandMenus: [NSMenu] = []
@@ -70,8 +78,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         BackgroundCursor.enable()
         windowController = CompanionWindowController()
         windowController.showWindow(nil)
+        windowController.updateBadge.onClick = { [weak self] in self?.installUpdate() }
+        updater.onChange = { [weak self] in
+            guard let self else { return }
+            self.windowController.updateBadge.show(self.updater.state)
+        }
+        updater.startAutomaticChecks()
         NSApp.activate(ignoringOtherApps: true)
-        DebugTools.log("launched dev=\(Settings.devMode)")
+        DebugTools.log("launched dev=\(Settings.devMode) version=\(updater.currentVersion)")
     }
 
     // Not "quit after last window closed": the companion window is a panel, which AppKit doesn't
@@ -96,6 +110,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc func openSlackApp(_ sender: Any?) { SlackDesktop.activate() }
     @objc func captureSnapshot(_ sender: Any?) { windowController.web.captureDebugSnapshot() }
+    /// "Check for Updates…", or "Update to …" once one is known.
+    @objc func checkForUpdates(_ sender: Any?) {
+        if updater.offer != nil {
+            installUpdate()
+        } else {
+            Task { await updater.check(userInitiated: true) }
+        }
+    }
+
+    private func installUpdate() {
+        guard let offer = updater.offer else { return }
+        Task { await updater.install(offer) }
+    }
+
     @objc func openLogsFolder(_ sender: Any?) {
         DebugTools.ensureDirectory()
         NSWorkspace.shared.open(DebugTools.directory)
@@ -107,6 +135,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             menuItem.state = windowController.web.trimEnabled ? .off : .on
         case #selector(toggleKeepOnTop(_:)):
             menuItem.state = Settings.keepOnTop ? .on : .off
+        case #selector(checkForUpdates(_:)):
+            switch updater.state {
+            case .checking: menuItem.title = "Checking for Updates…"
+            case .installing: menuItem.title = "Updating…"
+            case let .available(offer): menuItem.title = "Update to \(offer.version)…"
+            default: menuItem.title = "Check for Updates…"
+            }
+            return !updater.isBusy
         default:
             break
         }
@@ -150,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         submenu("Slack To-dos", [
             item("About Slack To-dos", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("Check for Updates…", #selector(checkForUpdates(_:))),
             .separator(),
             item("Hide Slack To-dos", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

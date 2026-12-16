@@ -5,6 +5,8 @@ import SlackTodosCore
 @MainActor
 final class CompanionWindowController: NSWindowController, NSWindowDelegate {
     let web = WebViewController()
+    /// "Update to …" at the right of the top bar, shown by the updater.
+    let updateBadge = UpdateBadge()
     private static let autosaveName = "SlackTodosCompanionWindow"
     /// Height of Slack desktop's top bar, measured from a screenshot of Slack 4.53 on macOS 27.
     private static let slackTopBarHeight: CGFloat = 40
@@ -44,12 +46,14 @@ final class CompanionWindowController: NSWindowController, NSWindowDelegate {
 
         window.delegate = self
         let titlebarHeight = window.frame.height - window.contentLayoutRect.height
-        window.contentViewController = TopBarController(
-            content: web, height: max(Self.slackTopBarHeight, titlebarHeight.rounded(.up)))
+        let barHeight = max(Self.slackTopBarHeight, titlebarHeight.rounded(.up))
+        window.contentViewController = TopBarController(content: web, height: barHeight)
         if !window.setFrameUsingName(Self.autosaveName) {
             Self.placeBesideSlack(window)
         }
         window.setFrameAutosaveName(Self.autosaveName)
+        updateBadge.attach(to: window, barHeight: barHeight)
+        updateBadge.setBarColor(window.backgroundColor)
 
         web.onBackgroundColor = { [weak self] color in self?.applyBackground(color) }
         web.onKeyboardWanted = { [weak self] wanted in self?.keyboardWanted(wanted) }
@@ -310,6 +314,7 @@ final class CompanionWindowController: NSWindowController, NSWindowDelegate {
     private func applyBackground(_ color: CSSColor) {
         guard let window, color.alpha > 0.5 else { return }
         window.backgroundColor = NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
+        updateBadge.setBarColor(window.backgroundColor)
     }
 
     /// First launch: a tall, narrow column at the right edge of the main screen.
