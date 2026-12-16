@@ -451,10 +451,38 @@
     post({ type: 'openInSlack', url });
   }
 
+  // Links in a to-do's text to a Slack conversation or message (e.g. a permalink to a thread):
+  // Slack would open those inside this window too, so they go to Slack desktop as well. Other
+  // links (web pages) are left to Slack, which opens them in your browser.
+  function isSlackConversationLink(u) {
+    if (u.protocol !== 'https:' || !(u.hostname === 'slack.com' || u.hostname.endsWith('.slack.com'))) return false;
+    const parts = u.pathname.split('/').filter(Boolean);
+    const i = parts.indexOf('archives');
+    if (i !== -1) return MSG_CHANNEL.test(parts[i + 1] || '');
+    return parts[0] === 'client' && /^[TE][A-Z0-9]{6,}$/.test(parts[1] || '') && MSG_CHANNEL.test(parts[2] || '');
+  }
+  function slackLinkForEvent(ev) {
+    if (!state.trim || !state.container || !(ev.target instanceof Element)) return null;
+    const a = ev.target.closest('a[href]');
+    if (!a || !state.container.contains(a)) return null;
+    try {
+      const u = new URL(a.getAttribute('href'), location.href);
+      return isSlackConversationLink(u) ? u.href : null;
+    } catch (e) { return null; }
+  }
+
   // Window-level capture runs before React's listener on Slack's root, so Slack never sees the click.
   function interceptRowActivation(ev) {
     if (ev.type === 'keydown' && (ev.key !== 'Enter' || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey)) return;
     if (ev.type === 'click' && ev.button !== 0) return;
+    const link = slackLinkForEvent(ev);
+    if (link) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      log('open link in Slack');
+      post({ type: 'openInSlack', url: link });
+      return;
+    }
     const m = messageForEvent(ev);
     if (!m) return;
     ev.preventDefault();
@@ -545,23 +573,17 @@
     if (view) returnToListAfterAdd(view);
   }, true);
 
-  // To-dos cleared elsewhere: Slack gets the event but leaves the row in its list (see the early
-  // script in WebViewController), so reload once things settle. Skipped when the clear came from
-  // this window (its own list already updated). Held while you're writing something here, while a
-  // menu or dialog is open, and while Show Full Slack is on. (The app also holds it while the
-  // window is hidden.)
-  let lastOwnClearAt = 0, refreshTimer = null, refreshPending = false, refreshWaitingSince = 0;
-  const CLEAR_LABEL = /\bclear\b/i, NOT_A_CLEAR = /due|date|reminder|filter|search/i;
-  document.addEventListener('click', (ev) => {
-    const el = ev.target instanceof Element ? ev.target : null;
-    if (!el) return;
-    const btn = el.closest('button, [role=button], [role^=menuitem]');
-    if (!btn) return;
-    const label = (btn.getAttribute('aria-label') || btn.textContent || '').trim();
-    if (btn.querySelector('[data-qa="eraser"]') || (CLEAR_LABEL.test(label) && !NOT_A_CLEAR.test(label))) {
-      lastOwnClearAt = Date.now();
-    }
-  }, true);
+  // To-dos changed elsewhere: Slack gets the event but doesn't reliably apply it (a cleared row
+  // stays; other edits can leave one to-do missing and another shown twice. See the early script
+  // in WebViewController), so reload once things settle. Skipped when the change came from this
+  // window (Slack applies its own changes): you clicked or typed here moments before. Held while
+  // you're writing something here, while a menu or dialog is open, and while Show Full Slack is
+  // on. (The app also holds it while the window is hidden.)
+  let lastOwnInputAt = 0, refreshTimer = null, refreshPending = false, refreshWaitingSince = 0;
+  const OWN_CHANGE_WINDOW = 5000;
+  const noteOwnInput = (ev) => { if (ev.isTrusted) lastOwnInputAt = Date.now(); };
+  document.addEventListener('pointerdown', noteOwnInput, true);
+  document.addEventListener('keydown', noteOwnInput, true);
   /** A menu, picker or dialog of Slack's is open (outside the To-dos view itself). */
   function popupOpen() {
     for (const el of document.querySelectorAll('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]')) {
@@ -578,7 +600,7 @@
   function attemptRefresh() {
     refreshTimer = null;
     if (!refreshPending) return;
-    if (Date.now() - lastOwnClearAt < 5000) { refreshPending = false; return; }
+    if (Date.now() - lastOwnInputAt < OWN_CHANGE_WINDOW) { refreshPending = false; return; }
     if (!state.trim) return;   // setTrim(true) tries again
     // A popup only holds it for 2 minutes, in case something always-open looks like one.
     const popup = Date.now() - refreshWaitingSince < 120000 && popupOpen();
@@ -587,11 +609,13 @@
       return;
     }
     refreshPending = false;
-    log('to-do cleared elsewhere; refreshing');
+    log('to-do changed elsewhere; refreshing');
     post({ type: 'refreshTodos' });
   }
-  window.__stcOnSavedClear = () => {
-    if (Date.now() - lastOwnClearAt < 5000) return;
+  window.__stcOnSavedChange = (type) => {
+    const own = Date.now() - lastOwnInputAt < OWN_CHANGE_WINDOW;
+    log('to-do event', String(type).slice(0, 40), own ? '(from this window)' : '(from elsewhere)');
+    if (own) return;
     if (!refreshPending) refreshWaitingSince = Date.now();
     refreshPending = true;
     scheduleRefresh(1000);  // one refresh for a burst (e.g. Clean up)

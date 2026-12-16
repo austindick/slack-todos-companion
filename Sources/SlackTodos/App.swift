@@ -78,10 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         BackgroundCursor.enable()
         windowController = CompanionWindowController()
         windowController.showWindow(nil)
-        windowController.updateBadge.onClick = { [weak self] in self?.installUpdate() }
+        windowController.topBar.onUpdate = { [weak self] in self?.installUpdate() }
+        windowController.topBar.onRefresh = { [weak self] in self?.windowController.web.reload() }
         updater.onChange = { [weak self] in
             guard let self else { return }
-            self.windowController.updateBadge.show(self.updater.state)
+            self.windowController.topBar.show(self.updater.state)
         }
         updater.startAutomaticChecks()
         NSApp.activate(ignoringOtherApps: true)

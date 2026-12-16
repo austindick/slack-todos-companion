@@ -78,7 +78,7 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     /// Runs before Slack's own scripts: keeps the companion from ever showing notifications
-    /// (Slack desktop stays your notifier), and notices to-dos cleared elsewhere.
+    /// (Slack desktop stays your notifier), and notices to-dos changed elsewhere.
     private static let earlyScript = """
     (function () {
       if (window.top !== window) return;
@@ -109,9 +109,11 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
       }, true);
       window.__stcRealHasFocus = function () { return realHasFocus.call(document); };
 
-      // Slack's web client receives "saved_clear" when a to-do is cleared elsewhere (e.g. in Slack
-      // desktop) but doesn't remove it from the To-dos list. Watch the live connection for that
-      // event type (nothing else is read) so companion.js can refresh the list.
+      // Slack's web client doesn't reliably apply to-do changes made in another app (e.g. Slack
+      // desktop): a clear leaves the row, and other edits can leave the list out of step (one to-do
+      // missing, another shown twice).
+      // Watch the live connection for to-do event types ("saved_…"; nothing else is read) so
+      // companion.js can refresh the list.
       var NativeWebSocket = window.WebSocket;
       if (NativeWebSocket) {
         var WatchedWebSocket = function (url, protocols) {
@@ -119,9 +121,10 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
           try {
             ws.addEventListener('message', function (ev) {
               var d = ev.data;
-              if (typeof d !== 'string' || d.indexOf('"saved_clear"') === -1) return;
+              if (typeof d !== 'string' || d.indexOf('"saved_') === -1) return;
               try {
-                if (JSON.parse(d).type === 'saved_clear' && typeof window.__stcOnSavedClear === 'function') window.__stcOnSavedClear();
+                var type = JSON.parse(d).type;
+                if (typeof type === 'string' && type.indexOf('saved_') === 0 && typeof window.__stcOnSavedChange === 'function') window.__stcOnSavedChange(type);
               } catch (e) {}
             });
           } catch (e) {}
@@ -159,18 +162,18 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     private static let minRefreshInterval: TimeInterval = 3
     private var lastRefreshAt = Date.distantPast
     private var refreshScheduled = false
-    /// A to-do was cleared elsewhere while the window was hidden: refresh when it shows.
+    /// A to-do was changed elsewhere while the window was hidden: refresh when it shows.
     private var refreshWhenVisible = false
     /// The page's process ended while the window was hidden: reload when it shows.
     private var reloadWhenVisible = false
     private var crashTimes: [Date] = []
 
-    /// A to-do was cleared elsewhere. Reloading Slack is expensive, so only do it while you can
+    /// A to-do was changed elsewhere. Reloading Slack is expensive, so only do it while you can
     /// see the window, and at most every few seconds.
     private func refreshTodos() {
         guard trimEnabled else { return }
         guard pageVisible else {
-            if !refreshWhenVisible { DebugTools.log("to-do cleared elsewhere; refreshing when the window shows") }
+            if !refreshWhenVisible { DebugTools.log("to-do changed elsewhere; refreshing when the window shows") }
             refreshWhenVisible = true
             return
         }
@@ -185,7 +188,7 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
             return
         }
         lastRefreshAt = Date()
-        DebugTools.log("to-do cleared elsewhere; refreshing the list")
+        DebugTools.log("to-do changed elsewhere; refreshing the list")
         reloadBehindSnapshot()
     }
 
